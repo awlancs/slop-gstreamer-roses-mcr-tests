@@ -1,0 +1,59 @@
+# single-computer setup in which obs is streaming SRT with the first audio track being TV audio
+# and the second audio track being radio audio. ob kit is L-OB2 for my own sanity
+
+paths:
+  "ingest/l-ob2/raw":
+    source: publisher
+    # split video + 2 audio tracks into video w/ TV audio, and radio audio on its own.
+    # both gsreamer option and ffmpeg are vibecoded
+    # for some reason the gstreamer one doesn't do video, just audio :sob:
+    # runOnOnline: >-
+    #   gst-launch-1.0
+    #   srtsrc uri="srt://localhost:8890?streamid=read:ingest/l-ob2/raw" ! queue ! tsdemux name=s
+    #   s.video_0_0100 ! queue ! parsebin ! mux_tv.
+    #   s.audio_0_0101 ! queue ! aacparse ! mux_tv.
+    #   s.audio_0_0102 ! queue ! aacparse ! mux_radio.
+    #   mpegtsmux name=mux_tv alignment=7 ! srtsink uri="srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/tv_combined"
+    #   mpegtsmux name=mux_radio alignment=7 ! srtsink uri="srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/radio_audio"
+    # this spams 3 bajillion errors but it is actually fine. if I wasn't being lazy then I could hide this probably
+    runOnOnline: >-
+      ffmpeg -nostdin -hide_banner -loglevel warning
+      -i "srt://localhost:8890?streamid=read:ingest/l-ob2/raw"
+      -map 0:i:0x100 -map 0:i:0x101 -c copy -f mpegts
+      "srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/tv_combined"
+      -map 0:i:0x102 -c copy -f mpegts
+      "srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/radio_audio"
+    runOnOnlineRestart: true
+
+  "ingest/l-ob2/raw/tv_combined":
+    source: publisher
+    forward:
+      - dest: "srt://localhost:8890?streamid=publish:sport/ranked_garfield_kart/video"
+
+  "ingest/l-ob2/raw/radio_audio":
+    source: publisher
+    # apply dynamics as an example of audio processing (if we want to be able to change these
+    # we need to write a script with the ffi bindings)
+    # also unfortunately vibecoded
+    runOnOnline: >-
+      gst-launch-1.0
+      srtsrc uri="srt://localhost:8890?streamid=read:ingest/l-ob2/raw/radio_audio" ! queue ! decodebin !
+      audioconvert ! audioresample !
+      audiodynamic mode=compressor characteristics=soft-knee threshold=0.2 ratio=0.25 !
+      audioconvert ! avenc_aac bitrate=128000 ! aacparse !
+      mpegtsmux alignment=7 !
+      srtsink uri="srt://localhost:8890?streamid=publish:ingest/l-ob2/processed/audio_only"
+    runOnOnlineRestart: true
+
+  "ingest/l-ob2/processed/audio_only":
+    source: publisher
+    forward:
+      - dest: "srt://localhost:8890?streamid=publish:sport/ranked_garfield_kart/audio_only"
+
+  "sport/ranked_garfield_kart/audio_only":
+    source: publisher
+    # forward: [I once again have no idea how radio works]
+
+  "sport/ranked_garfield_kart/video":
+    source: publisher
+    # forward: ["rtmp://youtube.com/..."]
