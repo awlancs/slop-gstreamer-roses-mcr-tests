@@ -21,8 +21,8 @@ paths:
       -i "srt://localhost:8890?streamid=read:ingest/l-ob2/raw"
       -map 0:i:0x100 -map 0:i:0x101 -c copy -f mpegts
       "srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/tv_combined"
-      -map 0:i:0x102 -c copy -f mpegts
-      "srt://localhost:8890?streamid=publish:ingest/l-ob2/raw/radio_audio"
+      -map 0:i:0x102 -c:a pcm_s16be -f rtsp -rtsp_transport tcp 
+      "rtsp://localhost:8554/ingest/l-ob2/raw/radio_audio"
     runOnOnlineRestart: true
 
   "ingest/l-ob2/raw/tv_combined":
@@ -36,22 +36,28 @@ paths:
     # we need to write a script with the ffi bindings)
     # also unfortunately vibecoded
     runOnOnline: >-
-      gst-launch-1.0
-      srtsrc uri="srt://localhost:8890?streamid=read:ingest/l-ob2/raw/radio_audio" ! queue ! decodebin !
-      audioconvert ! audioresample !
+      sh -c '
+      gst-launch-1.0 -q
+      rtspsrc location="rtsp://localhost:8554/ingest/l-ob2/raw/radio_audio" latency=200 protocols=tcp !
+      decodebin ! queue ! audioconvert ! audioresample !
       audiodynamic mode=compressor characteristics=soft-knee threshold=0.2 ratio=0.25 !
-      audioconvert ! avenc_aac bitrate=128000 ! aacparse !
-      mpegtsmux alignment=7 !
-      srtsink uri="srt://localhost:8890?streamid=publish:ingest/l-ob2/processed/audio_only"
+      audioconvert ! audio/x-raw,format=S16BE,rate=48000,channels=2,layout=interleaved !
+      fdsink fd=1
+      | ffmpeg -nostdin -hide_banner -loglevel warning
+      -f s16be -ar 48000 -ac 2 -i -
+      -c:a pcm_s16be -f rtsp -rtsp_transport tcp
+      "rtsp://localhost:8554/ingest/l-ob2/processed/audio_only"
+      '
     runOnOnlineRestart: true
 
   "ingest/l-ob2/processed/audio_only":
     source: publisher
     forward:
-      - dest: "srt://localhost:8890?streamid=publish:sport/ranked_garfield_kart/audio_only"
+      - dest: "rtsp://localhost:8554/sport/ranked_garfield_kart/audio_only"
 
   "sport/ranked_garfield_kart/audio_only":
     source: publisher
+    # may need to do a bit of processing here to convert PCM -> FLAC but that feels like a very simple ffmpeg script
     # forward: [I once again have no idea how radio works]
 
   "sport/ranked_garfield_kart/video":
